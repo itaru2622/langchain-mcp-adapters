@@ -278,6 +278,96 @@ class MultiServerMCPClient:
         """
         raise NotImplementedError(ASYNC_CONTEXT_MANAGER_ERROR)
 
+    def add_servers(self, connections: dict[str, Connection]) -> None:
+        """Add multiple MCP server connections at runtime.
+
+        Args:
+            connections: A `dict` mapping server names to connection configurations.
+                Uses the same structure as the constructor's `connections` parameter.
+
+        Raises:
+            ValueError: If any server name already exists in the current connections.
+
+        !!! example "Adding servers at runtime"
+
+            ```python
+            client = MultiServerMCPClient({"math": {...}})
+
+            # Add new servers
+            client.add_servers({
+                "weather": {
+                    "url": "http://localhost:8000/mcp",
+                    "transport": "http",
+                },
+                "time": {
+                    "url": "ws://localhost:3000/ws",
+                    "transport": "websocket",
+                }
+            })
+            ```
+        """
+        # Check for duplicate server names
+        duplicate_names = set(connections.keys()) & set(self.connections.keys())
+        if duplicate_names:
+            msg = (
+                f"Server name(s) already exist: {sorted(duplicate_names)}. "
+                f"Remove them first with remove_server() before adding."
+            )
+            raise ValueError(msg)
+
+        # Add all new connections
+        self.connections.update(connections)
+
+    def remove_server(self, *names: str) -> None:
+        """Remove one or more MCP server connections.
+
+        Args:
+            *names: Server name(s) to remove. Can specify multiple names.
+
+        Raises:
+            ValueError: If any server name doesn't exist in the current connections.
+
+        !!! example "Removing servers"
+
+            ```python
+            # Remove a single server
+            client.remove_server("math")
+
+            # Remove multiple servers
+            client.remove_server("weather", "time")
+            ```
+        """
+        # Check for non-existent server names
+        missing_names = set(names) - set(self.connections.keys())
+        if missing_names:
+            msg = (
+                f"Server name(s) not found: {sorted(missing_names)}. "
+                f"Available servers: {sorted(self.connections.keys())}"
+            )
+            raise ValueError(msg)
+
+        # Remove all specified connections
+        for name in names:
+            del self.connections[name]
+
+    def get_servers(self) -> dict[str, Connection]:
+        """Get all registered server connections.
+
+        Returns:
+            A `dict` mapping server names to connection configurations.
+            Returns a copy to prevent external modification.
+
+        !!! example "Getting current servers"
+
+            ```python
+            servers = client.get_servers()
+            print(f"Registered servers: {list(servers.keys())}")
+            ```
+        """
+        import copy
+
+        return copy.deepcopy(self.connections)
+
 
 __all__ = [
     "Callbacks",
