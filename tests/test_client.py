@@ -244,3 +244,376 @@ async def test_get_resources_from_specific_server():
     assert len(weather_resources) == 1
     assert str(weather_resources[0].metadata["uri"]) == "weather://forecast"
     assert weather_resources[0].data == "Sunny with a chance of clouds"
+
+
+async def test_add_servers_runtime():
+    """Test adding servers at runtime."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+    weather_server_path = os.path.join(current_dir, "servers/weather_server.py")
+
+    # Start with one server
+    client = MultiServerMCPClient(
+        {
+            "math": {
+                "command": "python3",
+                "args": [math_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    # Verify initial state
+    servers = client.get_servers()
+    assert len(servers) == 1
+    assert "math" in servers
+
+    # Add new servers at runtime
+    client.add_servers(
+        {
+            "weather": {
+                "command": "python3",
+                "args": [weather_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    # Verify servers were added
+    servers = client.get_servers()
+    assert len(servers) == 2
+    assert "math" in servers
+    assert "weather" in servers
+
+    # Verify tools from both servers are available
+    all_tools = await client.get_tools()
+    tool_names = {tool.name for tool in all_tools}
+    assert "add" in tool_names  # from math
+    assert "get_weather" in tool_names  # from weather
+
+
+async def test_add_servers_duplicate_error():
+    """Test that adding duplicate server names raises ValueError."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+
+    client = MultiServerMCPClient(
+        {
+            "math": {
+                "command": "python3",
+                "args": [math_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    # Try to add server with existing name
+    try:
+        client.add_servers(
+            {
+                "math": {
+                    "command": "python3",
+                    "args": [math_server_path],
+                    "transport": "stdio",
+                },
+            }
+        )
+        assert False, "Should have raised ValueError"
+    except ValueError as e:
+        assert "already exist" in str(e)
+        assert "math" in str(e)
+
+
+async def test_remove_server():
+    """Test removing servers at runtime."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+    weather_server_path = os.path.join(current_dir, "servers/weather_server.py")
+
+    client = MultiServerMCPClient(
+        {
+            "math": {
+                "command": "python3",
+                "args": [math_server_path],
+                "transport": "stdio",
+            },
+            "weather": {
+                "command": "python3",
+                "args": [weather_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    # Verify initial state
+    assert len(client.get_servers()) == 2
+
+    # Remove single server
+    client.remove_server("math")
+    servers = client.get_servers()
+    assert len(servers) == 1
+    assert "weather" in servers
+    assert "math" not in servers
+
+    # Verify only weather tools are available
+    all_tools = await client.get_tools()
+    tool_names = {tool.name for tool in all_tools}
+    assert "get_weather" in tool_names
+    assert "add" not in tool_names
+
+
+async def test_remove_multiple_servers():
+    """Test removing multiple servers at once."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+    weather_server_path = os.path.join(current_dir, "servers/weather_server.py")
+
+    client = MultiServerMCPClient(
+        {
+            "math": {
+                "command": "python3",
+                "args": [math_server_path],
+                "transport": "stdio",
+            },
+            "weather": {
+                "command": "python3",
+                "args": [weather_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    client.remove_server("math", "weather")
+
+    servers = client.get_servers()
+    assert len(servers) == 0
+
+
+async def test_remove_server_not_found_error():
+    """Test that removing non-existent server raises ValueError."""
+    client = MultiServerMCPClient({})
+
+    try:
+        client.remove_server("nonexistent")
+        assert False, "Should have raised ValueError"
+    except ValueError as e:
+        assert "not found" in str(e)
+        assert "nonexistent" in str(e)
+
+
+async def test_get_servers():
+    """Test getting server configurations."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+
+    client = MultiServerMCPClient(
+        {
+            "math": {
+                "command": "python3",
+                "args": [math_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    servers = client.get_servers()
+
+    # Verify structure
+    assert isinstance(servers, dict)
+    assert "math" in servers
+    assert servers["math"]["command"] == "python3"
+    assert servers["math"]["transport"] == "stdio"
+
+    # Verify it returns a copy (modifying doesn't affect original)
+    servers["math"]["command"] = "modified"
+    assert client.get_servers()["math"]["command"] == "python3"
+
+
+async def test_update_server_pattern():
+    """Test updating a server using remove + add pattern."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+
+    client = MultiServerMCPClient(
+        {
+            "math": {
+                "command": "python3",
+                "args": [math_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    # Get original config
+    original_config = client.get_servers()["math"]
+    assert original_config["command"] == "python3"
+
+    # Update pattern: remove + add
+    client.remove_server("math")
+    client.add_servers(
+        {
+            "math": {
+                "command": "python",  # changed from python3
+                "args": [math_server_path],
+                "transport": "stdio",
+            },
+        }
+    )
+
+    # Verify update
+    updated_config = client.get_servers()["math"]
+    assert updated_config["command"] == "python"
+    assert updated_config["args"] == [math_server_path]
+
+
+async def test_dynamic_server_management_with_tools():
+    """Test that add/remove servers operations are immediately reflected in get_tools()."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+    weather_server_path = os.path.join(current_dir, "servers/weather_server.py")
+
+    # Start with empty client
+    client = MultiServerMCPClient({})
+
+    # Initially should have no tools
+    tools = await client.get_tools()
+    assert len(tools) == 0
+
+    # Add math server
+    client.add_servers({
+        "math": {
+            "command": "python3",
+            "args": [math_server_path],
+            "transport": "stdio",
+        }
+    })
+
+    # Verify math tools are now available
+    tools = await client.get_tools()
+    assert len(tools) == 2
+    tool_names = {tool.name for tool in tools}
+    assert tool_names == {"add", "multiply"}
+
+    # Add weather server
+    client.add_servers({
+        "weather": {
+            "command": "python3",
+            "args": [weather_server_path],
+            "transport": "stdio",
+        }
+    })
+
+    # Verify tools from both servers are available
+    tools = await client.get_tools()
+    assert len(tools) == 3
+    tool_names = {tool.name for tool in tools}
+    assert tool_names == {"add", "multiply", "get_weather"}
+
+    # Remove math server
+    client.remove_server("math")
+
+    # Verify only weather tools remain
+    tools = await client.get_tools()
+    assert len(tools) == 1
+    tool_names = {tool.name for tool in tools}
+    assert tool_names == {"get_weather"}
+
+    # Remove weather server
+    client.remove_server("weather")
+
+    # Verify no tools remain
+    tools = await client.get_tools()
+    assert len(tools) == 0
+
+    # Add both servers back
+    client.add_servers({
+        "math": {
+            "command": "python3",
+            "args": [math_server_path],
+            "transport": "stdio",
+        },
+        "weather": {
+            "command": "python3",
+            "args": [weather_server_path],
+            "transport": "stdio",
+        }
+    })
+
+    # Verify all tools are available again
+    tools = await client.get_tools()
+    assert len(tools) == 3
+    tool_names = {tool.name for tool in tools}
+    assert tool_names == {"add", "multiply", "get_weather"}
+
+
+async def test_get_tools_by_server_name_after_add():
+    """Test that get_tools(server_name=...) works immediately after adding a server."""
+    import os
+    from pathlib import Path
+
+    current_dir = Path(__file__).parent
+    math_server_path = os.path.join(current_dir, "servers/math_server.py")
+    weather_server_path = os.path.join(current_dir, "servers/weather_server.py")
+
+    client = MultiServerMCPClient({})
+
+    # Add servers
+    client.add_servers({
+        "math": {
+            "command": "python3",
+            "args": [math_server_path],
+            "transport": "stdio",
+        },
+        "weather": {
+            "command": "python3",
+            "args": [weather_server_path],
+            "transport": "stdio",
+        }
+    })
+
+    # Get tools from specific server
+    math_tools = await client.get_tools(server_name="math")
+    assert len(math_tools) == 2
+    math_tool_names = {tool.name for tool in math_tools}
+    assert math_tool_names == {"add", "multiply"}
+
+    weather_tools = await client.get_tools(server_name="weather")
+    assert len(weather_tools) == 1
+    assert weather_tools[0].name == "get_weather"
+
+    # Remove math server
+    client.remove_server("math")
+
+    # Verify we can still get weather tools
+    weather_tools = await client.get_tools(server_name="weather")
+    assert len(weather_tools) == 1
+    assert weather_tools[0].name == "get_weather"
+
+    # Verify trying to get tools from removed server raises error
+    try:
+        await client.get_tools(server_name="math")
+        assert False, "Should have raised ValueError"
+    except ValueError as e:
+        assert "math" in str(e)
+        assert "Couldn't find a server" in str(e)
